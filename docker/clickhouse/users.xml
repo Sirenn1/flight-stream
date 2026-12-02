@@ -1,0 +1,15 @@
+<clickhouse>
+    <!-- CH 24.x disables network access for a passwordless default user.
+         This is a local-only stack, so allow default to connect from anywhere. -->
+    <users>
+        <default>
+            <password></password>
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+            <profile>default</profile>
+            <quota>default</quota>
+            <access_management>1</access_management>
+        </default>
+    </users>
+</clickhouse>

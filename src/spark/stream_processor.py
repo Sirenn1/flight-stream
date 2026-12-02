@@ -26,7 +26,6 @@ spark = SparkSession.builder \
 
 spark.sparkContext.setLogLevel("WARN")
 
-# read raw bytes from kafka
 raw = (
     spark.readStream
     .format("kafka")
@@ -41,10 +40,8 @@ df = raw.select(
     F.from_json(F.col("value").cast("string"), STATE_SCHEMA).alias("d")
 ).select("d.*")
 
-# drop rows with no position fix
 df = df.filter(F.col("latitude").isNotNull() & F.col("longitude").isNotNull())
 
-# fill callsign and on_ground only — nulls in velocity/altitude/vertical_rate are real
 df = df.withColumn(
     "callsign",
     F.when(F.col("callsign").isNull() | (F.trim(F.col("callsign")) == ""), "unknown")
@@ -52,23 +49,20 @@ df = df.withColumn(
 )
 df = df.withColumn("on_ground", F.coalesce(F.col("on_ground"), F.lit(False)))
 
-# prefer time_position, fall back to last_contact
 df = df.withColumn(
     "event_time",
     F.coalesce(F.col("time_position"), F.col("last_contact")).cast("timestamp")
 )
 
-# watermark before dropDuplicates — spark needs it to know when to evict dedup state
 clean = (
     df.withWatermark("event_time", "10 minutes")
     .dropDuplicates(["icao24", "event_time"])
 )
 
-# 5-min tumbling window — nulls in velocity/altitude are skipped by avg/min/max
 agg = clean.groupBy(
     F.window("event_time", "5 minutes")
 ).agg(
-    F.countDistinct("icao24").alias("active_aircraft"),
+    F.approx_count_distinct("icao24").alias("active_aircraft"),
     F.avg("velocity").alias("avg_velocity"),
     F.avg("baro_altitude").alias("avg_baro_altitude"),
     F.min("velocity").alias("min_velocity"),
@@ -77,7 +71,6 @@ agg = clean.groupBy(
 
 
 def write_states(batch_df, batch_id):
-    # cast on_ground bool -> int for clickhouse UInt8 and ensure exact column order
     rows = batch_df \
         .withColumn("on_ground", F.col("on_ground").cast("int")) \
         .select(
